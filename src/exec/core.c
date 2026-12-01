@@ -413,11 +413,13 @@ bool parse_numeric(Parser *p, i32 *out) {
             return false;
         }
     } else {
-        if (peek(p) == '0') {
-            char prefix = peek_n(p, 1);
-            if (prefix == 'x' || prefix == 'X') base = 16;
-            else if (prefix == 'b' || prefix == 'B') base = 2;
-            if (base != 10) advance_n(p, 2);
+        if (consume_if(p, '0')) {
+            if (consume_if(p, 'x') || consume_if(p, 'X')) base = 16;
+            else if (consume_if(p, 'b') || consume_if(p, 'B')) base = 2;
+            else {
+                base = 8;
+                parsed_digit = true;
+            }
         }
 
         for (char c; (c = peek(p));) {
@@ -451,12 +453,18 @@ bool parse_numeric(Parser *p, i32 *out) {
             return false;
         }
     }
+    // the result is a bit overloaded, as it's either signed or unsigned, so
+    // even though they have different ranges
     if (negative) value = -value;
     if (value < -2147483648LL || value > 4294967295LL) {
         *p = start;
         return false;
     }
-    *out = value;
+    // need signed magic to make it standards-compliant
+    // C23 only defined signed->unsigned casts as wrapping
+    // but not unsigned->signed
+    u32 bits = (u32)value;
+    memcpy(out, &bits, sizeof(bits));
     return true;
 }
 

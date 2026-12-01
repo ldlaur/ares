@@ -31,12 +31,28 @@ static Parser init_parser(const char *str) {
     return p;
 }
 
+void test_parse_numeric_zero(void) {
+    Parser p = init_parser("0");
+    int result = 0;
+    bool ok = parse_numeric(&p, &result);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
 void test_parse_numeric_decimal(void) {
     Parser p = init_parser("+-+-123");
     int result = 0;
     bool ok = parse_numeric(&p, &result);
     TEST_ASSERT_TRUE(ok);
     TEST_ASSERT_EQUAL_INT(123, result);
+}
+
+void test_parse_numeric_octal(void) {
+    Parser p = init_parser("010");
+    int result = 0;
+    bool ok = parse_numeric(&p, &result);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL_INT(010, result);
 }
 
 void test_parse_numeric_invalid(void) {
