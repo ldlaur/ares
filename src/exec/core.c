@@ -826,8 +826,11 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
                               size_t opcode_len, i32 *simm) {
     const char *modifier;
     size_t modifier_len;
+    skip_trailing(p);
     parse_ident(p, &modifier, &modifier_len);
+    skip_trailing(p);
     if (!consume_if(p, '(')) return "Expected (";
+    skip_trailing(p);
     DeferredInsnReloc *reloc = NULL;
     if (str_eq_case(modifier, modifier_len, "hi")) reloc = reloc_hi20;
     else if (str_eq_case(modifier, modifier_len, "pcrel_hi"))
@@ -840,6 +843,7 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
         u32 addr;
         if (parse_numeric(p, &num)) {
             addr = num;
+            skip_trailing(p);
             if (!consume_if(p, ')')) return "Expected )";
             pcrel_hi_site(g, NULL, 0, addr);
 
@@ -868,6 +872,7 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
             const char *sym;
             size_t sym_len;
             parse_ident(p, &sym, &sym_len);
+            skip_trailing(p);
             if (sym_len == 0) return "No label";
             if (!consume_if(p, ')')) return "Expected )";
             pcrel_hi_site(g, sym, sym_len, 0);
@@ -909,10 +914,12 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
     u32 addr;
     i32 num;
     if (parse_numeric(p, &num)) {
+        skip_trailing(p);
         addr = (u32)num;
     } else {
         const char *err =
             label(g, p, &orig, cb, opcode, opcode_len, &addr, &later, reloc);
+        skip_trailing(p);
         if (err) return err;
         if (later) {
             if (!consume_if(p, ')')) return "Expected )";
@@ -920,7 +927,7 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
             return NULL;
         }
     }
-
+    skip_trailing(p);
     if (!consume_if(p, ')')) return "Expected )";
 
     i32 lo = sign_extend_12(addr);
@@ -935,7 +942,9 @@ const char *parse_modifier_lo(AresState *g, Parser *p, Parser orig, bool is_i,
     const char *modifier;
     size_t modifier_len;
     parse_ident(p, &modifier, &modifier_len);
+    skip_trailing(p);
     if (!consume_if(p, '(')) return "Expected (";
+    skip_trailing(p);
 
     bool pcrel = str_eq_case(modifier, modifier_len, "pcrel_lo");
     if (pcrel) {
@@ -946,6 +955,7 @@ const char *parse_modifier_lo(AresState *g, Parser *p, Parser orig, bool is_i,
             const char *sym;
             size_t sym_len;
             parse_ident(p, &sym, &sym_len);
+            skip_trailing(p);
             if (sym_len == 0) return "No label";
             if (!consume_if(p, ')')) return "Expected )";
             if (!g->in_fixup) {
@@ -1020,18 +1030,22 @@ const char *parse_modifier_lo(AresState *g, Parser *p, Parser orig, bool is_i,
     u32 addr;
     i32 num;
     if (parse_numeric(p, &num)) {
+        skip_trailing(p);
         addr = (u32)num;
     } else {
         bool later;
         const char *err =
             label(g, p, &orig, cb, opcode, opcode_len, &addr, &later, reloc);
+        skip_trailing(p);
         if (err) return err;
         if (later) {
+            skip_trailing(p);
             if (!consume_if(p, ')')) return "Expected )";
             *simm = 0;
             return NULL;
         }
     }
+    skip_trailing(p);
     if (!consume_if(p, ')')) return "Expected )";
     *simm = sign_extend_12(addr);
     return NULL;
@@ -2280,6 +2294,12 @@ static void prepare_default_syms(AresState *g) {
 // so, to simplify the deferred instruction code
 // i make so that a word is always filled in the fixup phase
 // where all the label positions are certain
+
+// .word can contain labels, and labels may come later in the text
+// and also, .word can get an array
+// so, to simplify the deferred instruction code
+// i make so that a word is always filled in the fixup phase
+// where all the label positions are certain
 const char *parse_word(AresState *g, Parser *p, const char *opcode,
                        size_t opcode_len) {
     Parser orig = *p;
@@ -2288,10 +2308,10 @@ const char *parse_word(AresState *g, Parser *p, const char *opcode,
         defer_insn(g, &orig, parse_word, opcode, opcode_len);
         bool first = true;
         while (true) {
-            skip_whitespace(p);
+            skip_trailing(p);
             if (!first && !consume_if(p, ',')) break;
             first = false;
-            skip_whitespace(p);
+            skip_trailing(p);
 
             i32 dummy;
             if (!parse_numeric(p, &dummy)) {
@@ -2307,10 +2327,10 @@ const char *parse_word(AresState *g, Parser *p, const char *opcode,
 
     bool first = true;
     while (true) {
-        skip_whitespace(p);
+        skip_trailing(p);
         if (!first && !consume_if(p, ',')) break;
         first = false;
-        skip_whitespace(p);
+        skip_trailing(p);
 
         i32 value;
         if (parse_numeric(p, &value)) {
@@ -2327,14 +2347,7 @@ const char *parse_word(AresState *g, Parser *p, const char *opcode,
     return NULL;
 }
 
-/*
-    NOTE: both binutils and RARS do not support instructions spanning more
-   lines, like "li a0,\n93" But RARS does support it for .byte etc, so for
-   compatibility we do it too
-
-   NOTE: input must be normalized to LF line endings before calling assemble()
-*/
-
+// NOTE: input must be normalized to LF line endings before calling assemble()
 export void assemble(AresState *g, const char *txt, size_t s, bool object) {
     memset(g, 0, sizeof(*g));
     g->object = object;
@@ -2448,15 +2461,13 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                     break;
                 }
                 g->section = sec;
-                continue;
-            }
-
-            if (str_eq_case(directive, directive_len, "data")) {
+                goto next;
+            } else if (str_eq_case(directive, directive_len, "data")) {
                 g->section = g->data;
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "text")) {
                 g->section = g->text;
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "globl")) {
                 skip_trailing(p);
                 const char *ident;
@@ -2467,14 +2478,14 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                 }
                 *ARES_ARRAY_PUSH(&g->globals) =
                     (Global){.str = ident, .len = ident_len};
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "byte")) {
                 i32 value;
                 bool first = true;
                 while (true) {
-                    skip_whitespace(p);
+                    skip_trailing(p);
                     if (first || consume_if(p, ',')) {
-                        skip_whitespace(p);
+                        skip_trailing(p);
                         if (!parse_numeric(p, &value)) {
                             err = "Invalid byte";
                             break;
@@ -2487,20 +2498,19 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                     } else break;
                     first = false;
                 }
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "space") ||
                        str_eq_case(directive, directive_len, "skip")) {
-                i32 size_;
-                skip_whitespace(p);
-                if (!parse_numeric(p, &size_) || size_ < 0) {
+                i32 size;
+                skip_trailing(p);
+                if (!parse_numeric(p, &size) || size < 0) {
                     err = "Invalid size";
                     break;
                 }
-                u32 size = size_;
                 i32 fill = 0;
-                skip_whitespace(p);
+                skip_trailing(p);
                 if (consume_if(p, ',')) {
-                    skip_whitespace(p);
+                    skip_trailing(p);
                     if (!parse_numeric(p, &fill)) {
                         err = "Invalid byte";
                         break;
@@ -2512,14 +2522,14 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                 }
                 for (u32 i = 0; i < size; i++)
                     asm_emit_byte(g, fill, p->startline);
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "half")) {
                 i32 value;
                 bool first = true;
                 while (true) {
-                    skip_whitespace(p);
+                    skip_trailing(p);
                     if (first || consume_if(p, ',')) {
-                        skip_whitespace(p);
+                        skip_trailing(p);
                         if (!parse_numeric(p, &value)) {
                             err = "Invalid half";
                             break;
@@ -2533,19 +2543,19 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                     } else break;
                     first = false;
                 }
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "word")) {
                 err = parse_word(g, p, "word", 4);
                 if (err) break;
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "ascii")) {
                 char *out;
                 size_t out_len;
                 bool first = true;
                 while (true) {
-                    skip_whitespace(p);
+                    skip_trailing(p);
                     if (first || consume_if(p, ',')) {
-                        skip_whitespace(p);
+                        skip_trailing(p);
                         if (!parse_quoted_str(p, &out, &out_len)) {
                             err = "Invalid string";
                             break;
@@ -2556,7 +2566,7 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                     } else break;
                     first = false;
                 }
-                continue;
+                goto next;
             } else if (str_eq_case(directive, directive_len, "asciz") ||
                        str_eq_case(directive, directive_len, "asciiz") ||
                        str_eq_case(directive, directive_len, "string")) {
@@ -2564,9 +2574,9 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                 size_t out_len;
                 bool first = true;
                 while (true) {
-                    skip_whitespace(p);
+                    skip_trailing(p);
                     if (first || consume_if(p, ',')) {
-                        skip_whitespace(p);
+                        skip_trailing(p);
                         if (!parse_quoted_str(p, &out, &out_len)) {
                             err = "Invalid string";
                             break;
@@ -2578,7 +2588,7 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                     } else break;
                     first = false;
                 }
-                continue;
+                goto next;
             } else {
                 // backtrack if not a valid directive
                 // it means that it's a label
@@ -2629,8 +2639,8 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
         if (!found) {
             err = "Unknown opcode";
         }
+    next:;
         if (err) break;
-
         skip_trailing(p);
         char next = peek(p);
         if (next != '\n' && next != '\0') {

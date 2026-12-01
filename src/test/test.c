@@ -288,6 +288,16 @@ void test_instruction_with_trailing_garbage(void) {
     TEST_ASSERT_EQUAL_STRING(g->error, "Expected newline");
 }
 
+void test_parse_directive_invalid_newline(void) {
+    assemble_line(".byte 1 nop");
+    TEST_ASSERT_EQUAL_STRING(g->error, "Expected newline");
+}
+
+void test_parse_directive_invalid_newline_2(void) {
+    assemble_line(".data nop");
+    TEST_ASSERT_EQUAL_STRING(g->error, "Expected newline");
+}
+
 void test_parse_directives_nums(void) {
     bool err;
     assemble_line(".data\nvar: .WORD 5");
@@ -769,6 +779,11 @@ void test_hi_lo_int_2(void) {
     TEST_ASSERT_NULL(g->error);
 }
 
+void test_hi_lo_int_2_spaces(void) {
+    assemble_line("lui a0, %hi ( 123456 ) \naddi a0, a0, %lo ( 123456 )\n");
+    TEST_ASSERT_NULL(g->error);
+}
+
 void test_hi_lo_int_3(void) {
     assemble_line("lui t0, %hi(1)\nlui t1, %hi(2)\n");
     TEST_ASSERT_NULL(g->error);
@@ -784,6 +799,12 @@ void test_hi_lo_label(void) {
     assemble_line("lui a0, %hi(label)\naddi a0, a0, %lo(label)\nlabel:");
     TEST_ASSERT_EQUAL_INT(expected_lui, LOAD(g, g->text->base, 4, &err));
     TEST_ASSERT_EQUAL_INT(expected_addi, LOAD(g, g->text->base + 4, 4, &err));
+}
+
+void test_hi_lo_label_spaces(void) {
+    assemble_line(
+        "lui a0, %hi  (  label  ) \naddi a0, a0, %lo ( label ) \nlabel:");
+    TEST_ASSERT_NULL(g->error);
 }
 
 void test_la_vs_pcrel(void) {
