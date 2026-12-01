@@ -5,8 +5,6 @@
 
 #include "types.h"
 
-#define PACKED __attribute__((__packed__))
-
 #ifdef __wasm__
 void *malloc(size_t size);
 void *calloc(size_t n, size_t size);

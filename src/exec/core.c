@@ -219,8 +219,6 @@ u16 C_XOR(SmallReg rd_, SmallReg rs2_) { return C_ALU(rd_, rs2_, 0b01); }
 
 u16 C_SUB(SmallReg rd_, SmallReg rs2_) { return C_ALU(rd_, rs2_, 0b00); }
 
-u16 C_NOP(void) { return 0b01; }
-
 u16 C_EBREAK(void) {
     u16 inst = 0;
     inst |= 0b1001 << 12;  // funct4
@@ -396,7 +394,7 @@ bool parse_numeric(Parser *p, i32 *out) {
             if (c == 'n') c = '\n';
             else if (c == 't') c = '\t';
             else if (c == 'r') c = '\r';
-            else if (c == 'e') c = '\e';
+            else if (c == 'e') c = 0x1b;
             else if (c == 'f') c = '\f';
             else if (c == 'a') c = '\a';
             else if (c == 'b') c = '\b';
@@ -633,12 +631,11 @@ static PcrelHiReloc *pcrel_hi_site(AresState *g, const char *sym,
     return r;
 }
 
-static bool pcrel_split(u32 target, u32 pc, i32 *hi, i32 *lo) {
+static void pcrel_split(u32 target, u32 pc, i32 *hi, i32 *lo) {
     u32 delta = target - pc;
     i32 l = sign_extend_12(delta);
     if (lo) *lo = l;
     if (hi) *hi = (i32)((delta - (u32)l) >> 12);
-    return true;
 }
 
 Relocation *reloc_push(AresState *g, RelocationKind kind, int type, u32 offset,
@@ -849,9 +846,8 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
             // if we aren't object, we always know current PC
             if (!g->object) {
                 i32 hi = 0, lo = 0;
-                if (!pcrel_split(addr, g->section->base + g->section->emit_idx,
-                                 &hi, &lo))
-                    return "PC-relative target out of range";
+                pcrel_split(addr, g->section->base + g->section->emit_idx, &hi,
+                            &lo);
                 *simm = hi;
                 return NULL;
             }
@@ -889,10 +885,8 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
             // if it's section-local no need to generate a reloc
             if (found && (section == g->section || !g->object)) {
                 i32 hi = 0, lo = 0;
-                if (!pcrel_split(target_addr,
-                                 g->section->base + g->section->emit_idx, &hi,
-                                 &lo))
-                    return "PC-relative target out of range";
+                pcrel_split(target_addr,
+                            g->section->base + g->section->emit_idx, &hi, &lo);
                 *simm = hi;
                 return NULL;
             }
@@ -1000,8 +994,7 @@ const char *parse_modifier_lo(AresState *g, Parser *p, Parser orig, bool is_i,
             }
             if (without_reloc) {
                 i32 hi = 0, lo = 0;
-                if (!pcrel_split(final_addr, hi_addr, &hi, &lo))
-                    return "PC-relative target out of range";
+                pcrel_split(final_addr, hi_addr, &hi, &lo);
                 *simm = lo;
                 return NULL;
             }
@@ -1541,10 +1534,8 @@ const char *handle_la(AresState *g, Parser *p, const char *opcode,
     if (err) return err;
 
     i32 hi = 0, lo = 0;
-    if (!later &&
-        !pcrel_split(addr, g->section->base + g->section->emit_idx, &hi, &lo))
-        return "PC-relative target out of range";
-
+    if (!later)
+        pcrel_split(addr, g->section->base + g->section->emit_idx, &hi, &lo);
     asm_emit(g, AUIPC(d, hi), p->startline);
     asm_emit(g, ADDI(d, d, lo), p->startline);
     return NULL;
@@ -1638,7 +1629,7 @@ const char *handle_csr_imm(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_lwsp(AresState *g, Parser *p, const char *opcode,
                           size_t opcode_len) {
-    Reg d, s;
+    int d, s;
     i32 simm;
 
     skip_trailing(p);
@@ -1669,7 +1660,7 @@ const char *handle_c_lwsp(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_swsp(AresState *g, Parser *p, const char *opcode,
                           size_t opcode_len) {
-    Reg s2, s;
+    int s2, s;
     i32 simm;
 
     skip_trailing(p);
@@ -1699,8 +1690,8 @@ const char *handle_c_swsp(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_lw(AresState *g, Parser *p, const char *opcode,
                         size_t opcode_len) {
-    Reg d, s1;
-    SmallReg cd, cs1;
+    int d, s1;
+    int cd, cs1;
     i32 simm;
 
     skip_trailing(p);
@@ -1734,8 +1725,8 @@ const char *handle_c_lw(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_sw(AresState *g, Parser *p, const char *opcode,
                         size_t opcode_len) {
-    Reg s2, s1;
-    SmallReg cs2, cs1;
+    int s2, s1;
+    int cs2, cs1;
     i32 simm;
 
     skip_trailing(p);
@@ -1794,10 +1785,10 @@ const char *handle_c_jump(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_jump_reg(AresState *g, Parser *p, const char *opcode,
                               size_t opcode_len) {
-    Reg rs1;
+    int rs1;
 
     skip_trailing(p);
-    if ((rs1 = parse_reg(p)) == (Reg)-1) return "Invalid rs1";
+    if ((rs1 = parse_reg(p)) == -1) return "Invalid rs1";
 
     if (str_eq_case(opcode, opcode_len, "c.jr")) {
         if (rs1 == 0) return "rs1 cannot be x0 for c.jr: reserved";
@@ -1814,8 +1805,8 @@ const char *handle_c_branch_zero(AresState *g, Parser *p, const char *opcode,
                                  size_t opcode_len) {
     Parser orig = *p;
     u32 addr;
-    Reg s1;
-    SmallReg cs1;
+    int s1;
+    int cs1;
     bool later;
 
     skip_trailing(p);
@@ -1848,7 +1839,7 @@ const char *handle_c_branch_zero(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_li(AresState *g, Parser *p, const char *opcode,
                         size_t opcode_len) {
-    Reg d;
+    int d;
     i32 simm;
 
     skip_trailing(p);
@@ -1868,7 +1859,7 @@ const char *handle_c_li(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_lui(AresState *g, Parser *p, const char *opcode,
                          size_t opcode_len) {
-    Reg d;
+    int d;
     i32 simm;
 
     skip_trailing(p);
@@ -1890,7 +1881,7 @@ const char *handle_c_lui(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_addi(AresState *g, Parser *p, const char *opcode,
                           size_t opcode_len) {
-    Reg d;
+    int d;
     i32 simm;
 
     skip_trailing(p);
@@ -1913,7 +1904,7 @@ const char *handle_c_addi(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_addi16sp(AresState *g, Parser *p, const char *opcode,
                               size_t opcode_len) {
-    Reg d;
+    int d;
     i32 simm;
 
     skip_trailing(p);
@@ -1935,8 +1926,8 @@ const char *handle_c_addi16sp(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_addi4spn(AresState *g, Parser *p, const char *opcode,
                               size_t opcode_len) {
-    Reg d;
-    SmallReg cd;
+    int d;
+    int cd;
     i32 simm;
 
     skip_trailing(p);
@@ -1959,7 +1950,7 @@ const char *handle_c_addi4spn(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_slli(AresState *g, Parser *p, const char *opcode,
                           size_t opcode_len) {
-    Reg d;
+    int d;
     i32 simm;
 
     skip_trailing(p);
@@ -1980,8 +1971,8 @@ const char *handle_c_slli(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_shift_right(AresState *g, Parser *p, const char *opcode,
                                  size_t opcode_len) {
-    Reg d;
-    SmallReg cd;
+    int d;
+    int cd;
     i32 simm;
 
     skip_trailing(p);
@@ -2010,8 +2001,8 @@ const char *handle_c_shift_right(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_andi(AresState *g, Parser *p, const char *opcode,
                           size_t opcode_len) {
-    Reg d;
-    SmallReg cd;
+    int d;
+    int cd;
     i32 simm;
 
     skip_trailing(p);
@@ -2033,17 +2024,17 @@ const char *handle_c_andi(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_mv_add(AresState *g, Parser *p, const char *opcode,
                             size_t opcode_len) {
-    Reg rd, rs2;
+    int rd, rs2;
 
     skip_trailing(p);
-    if ((rd = parse_reg(p)) == (Reg)-1) return "Invalid rd";
+    if ((rd = parse_reg(p)) == -1) return "Invalid rd";
     if (rd == 0) return "rd cannot be x0 for c.mv or c.add";
 
     skip_trailing(p);
     if (!consume_if(p, ',')) return "Expected ,";
 
     skip_trailing(p);
-    if ((rs2 = parse_reg(p)) == (Reg)-1) return "Invalid rs2";
+    if ((rs2 = parse_reg(p)) == -1) return "Invalid rs2";
     if (rs2 == 0) return "rs2 cannot be x0";
 
     if (str_eq_case(opcode, opcode_len, "c.mv")) {
@@ -2057,8 +2048,8 @@ const char *handle_c_mv_add(AresState *g, Parser *p, const char *opcode,
 
 const char *handle_c_logic(AresState *g, Parser *p, const char *opcode,
                            size_t opcode_len) {
-    Reg d, s2;
-    SmallReg cd, cs2;
+    int d, s2;
+    int cd, cs2;
 
     skip_trailing(p);
     if ((d = parse_reg(p)) == -1) return "Invalid rd";
@@ -2499,12 +2490,13 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                 continue;
             } else if (str_eq_case(directive, directive_len, "space") ||
                        str_eq_case(directive, directive_len, "skip")) {
-                i32 size;
+                i32 size_;
                 skip_whitespace(p);
-                if (!parse_numeric(p, &size) || size < 0) {
+                if (!parse_numeric(p, &size_) || size_ < 0) {
                     err = "Invalid size";
                     break;
                 }
+                u32 size = size_;
                 i32 fill = 0;
                 skip_whitespace(p);
                 if (consume_if(p, ',')) {
@@ -2826,7 +2818,6 @@ void free_runtime(AresState *g) {
     ARES_ARRAY_FREE(&g->local_labels);
     ARES_ARRAY_FREE(&g->deferred_insn);
     ARES_ARRAY_FREE(&g->globals);
-    ARES_ARRAY_FREE(&g->externs);
     ARES_ARRAY_FREE(&g->pcrel_hi_relocs);
     ARES_ARRAY_FREE(&g->shadow_stack);
 }

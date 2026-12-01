@@ -24,13 +24,7 @@ static void device_write_u32(u8 *buf, u32 off, u32 value) {
     ares_buf_write(buf + off, 4, value);
 }
 
-static Device g_mmio_devices[];
-
-static void ric_send_interrupt(AresState *g, u32 devaddr) {
-    device_write_u32(g_mmio_devices[6].buffer, RIC_REG_DEVADDR, devaddr);
-    emulator_interrupt_set_pending(
-        g, CAUSE_SUPERVISOR_EXTERNAL & ~CAUSE_INTERRUPT);
-}
+static void ric_send_interrupt(AresState *g, u32 devaddr);
 
 static bool dma_handler(AresState *g, u32 devaddr, u8 *buf, u32 op_size,
                         u32 off, int op) {
@@ -108,6 +102,12 @@ static Device g_mmio_devices[] = {
     [5] = {console_handler, {0}},  // CONSOLE 0
     [6] = {ric_handler, {0}},      // RIC 0
 };
+
+static void ric_send_interrupt(AresState *g, u32 devaddr) {
+    device_write_u32(g_mmio_devices[6].buffer, RIC_REG_DEVADDR, devaddr);
+    emulator_interrupt_set_pending(
+        g, CAUSE_SUPERVISOR_EXTERNAL & ~CAUSE_INTERRUPT);
+}
 
 bool mmio_read(AresState *g, u32 mmio_addr, int size, u32 *ret) {
     u32 dev_num = mmio_addr / MMIO_DEVICE_RSV;

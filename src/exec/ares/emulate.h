@@ -34,13 +34,6 @@
 #define CAUSE_SUPERVISOR_EXTERNAL (CAUSE_INTERRUPT | 9)
 #define CAUSE_MACHINE_EXTERNAL (CAUSE_INTERRUPT | 11)
 
-extern export u32 g_regs[32];
-extern export u32 g_csr[4096];
-extern export u32 g_pc;
-
-extern export u32 g_runtime_error_params[2];
-extern export Error g_runtime_error_type;
-
 void emulator_enter_kernel(AresState *g);
 void emulator_leave_kernel(AresState *g);
 u32 LOAD(AresState *g, u32 addr, int size, bool *err);
@@ -79,7 +72,6 @@ typedef struct AresState {
     Section *text, *data, *stack, *kernel_text, *kernel_data, *mmio;
 
     ARES_ARRAY(SectionPtr) sections;
-    ARES_ARRAY(Extern) externs;
     ARES_ARRAY(LabelData) labels;
     ARES_ARRAY(Global) globals;
     ARES_ARRAY(LocalLabel) local_labels;

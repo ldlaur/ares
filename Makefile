@@ -1,6 +1,6 @@
 AFL_CC ?= afl-clang-lto
 LIBFUZZER_CC ?= clang
-CFLAGS ?= -g
+CFLAGS ?= -g -std=c23
 ARES_FLAGS ?= -g3
 LIBFUZZER_FLAGS ?= $(ARES_FLAGS) -fsanitize=address -fsanitize=fuzzer
 AFL_FLAGS ?= $(ARES_FLAGS) -O2 -fsanitize=address,undefined
