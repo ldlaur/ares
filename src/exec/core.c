@@ -773,24 +773,6 @@ const char *reloc_lo12s(AresState *g, const char *sym, size_t sym_len,
     return NULL;
 }
 
-const char *reloc_hi20lo12i(AresState *g, const char *sym, size_t sym_len,
-                            i32 addend) {
-    reloc_push(g, RELOCATION_KIND_SYMBOL, R_RISCV_HI20, g->section->emit_idx,
-               sym, sym_len, addend, 0);
-    reloc_push(g, RELOCATION_KIND_SYMBOL, R_RISCV_LO12_I,
-               g->section->emit_idx + 4, sym, sym_len, addend, 0);
-    return NULL;
-}
-
-const char *reloc_hi20lo12s(AresState *g, const char *sym, size_t sym_len,
-                            i32 addend) {
-    reloc_push(g, RELOCATION_KIND_SYMBOL, R_RISCV_HI20, g->section->emit_idx,
-               sym, sym_len, addend, 0);
-    reloc_push(g, RELOCATION_KIND_SYMBOL, R_RISCV_LO12_S,
-               g->section->emit_idx + 4, sym, sym_len, addend, 0);
-    return NULL;
-}
-
 const char *reloc_abs32(AresState *g, const char *sym, size_t sym_len,
                         i32 addend) {
     reloc_push(g, RELOCATION_KIND_SYMBOL, R_RISCV_32, g->section->emit_idx, sym,
