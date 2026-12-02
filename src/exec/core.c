@@ -606,6 +606,42 @@ static void defer_insn(AresState *g, Parser *orig, DeferredInsnCb *cb,
 // The R_RISCV_PCREL_LO12_I or R_RISCV_PCREL_LO12_S relocations contain a label
 // pointing to an instruction in the same section with a high-part relocation
 // entry that points to the target symbol.
+// moreover, global symbols are a complication
+// every place that refers to a global symbol must be externally visible
+// so, it means that even if the use is entirely local, it must generate a reloc
+
+// define a relocation as local if it can be omitted in the ELF file
+// in object mode, it is only local if it's intra-section,
+// and doesn't reference a global sym
+static bool sym_is_local(AresState *g, Section *use_sec, const char *sym,
+                         size_t n, bool pcrel, u32 *addr) {
+    Section *sec;
+    // must be called when all the labels and globals have been collected
+    assert(g->in_fixup);
+    // label not found: extern when in object mode or error in flat mode
+    if (!resolve_symbol(g, sym, n, false, addr, &sec)) return false;
+    // in flat binary mode, everything is local
+    if (!g->object) return true;
+    // if in object mode, absolute labels require a reloc
+    if (!pcrel) return false;
+    // there is no fixed slide among sections
+    if (sec != use_sec) return false;
+    // every reference to a global symbol must be externally visible
+    for (size_t i = 0; i < ARES_ARRAY_LEN(&g->globals); i++) {
+        Global *gl = ARES_ARRAY_GET(&g->globals, i);
+        if (str_eq_2(gl->str, gl->len, sym, n)) return false;
+    }
+    return true;
+}
+
+static bool site_is_local(AresState *g, PcrelHiReloc *s, u32 *addr) {
+    assert(g->in_fixup);
+    if (s->sym)
+        return sym_is_local(g, s->section, s->sym, s->sym_len, true, addr);
+    *addr = s->value;
+    return !g->object;
+}
+
 static PcrelHiReloc *pcrel_hi_find(AresState *g, Section *section, u32 addr) {
     for (size_t i = 0; i < g->pcrel_hi_relocs.len; i++) {
         PcrelHiReloc *r = &g->pcrel_hi_relocs.buf[i];
@@ -781,22 +817,22 @@ const char *label(AresState *g, Parser *p, Parser *orig, DeferredInsnCb *cb,
     parse_ident(p, &target, &target_len);
     if (target_len == 0) return "No label";
 
-    bool is_pcrel_hi =
-        reloc == reloc_pcrel_hi20 || reloc == reloc_pcrel_hi20lo12i;
+    if (reloc == reloc_pcrel_hi20 || reloc == reloc_pcrel_hi20lo12i)
+        pcrel_hi_site(g, target, target_len, 0);
 
-    if (is_pcrel_hi) pcrel_hi_site(g, target, target_len, 0);
-
-    for (size_t i = 0; i < ARES_ARRAY_LEN(&g->labels); i++) {
-        if (str_eq_2(ARES_ARRAY_GET(&g->labels, i)->txt,
-                     ARES_ARRAY_GET(&g->labels, i)->len, target, target_len)) {
-            LabelData *d = ARES_ARRAY_GET(&g->labels, i);
-            // if the label is in another section, still generate a relocation
-            // NOTE: this will need to change when we support linker relaxation
-            // meanwhile absolute addresses will always be relocated
-            if (g->object &&
-                (!reloc_is_pcrel(reloc) || d->section != g->section))
-                break;
-            *out_addr = d->addr;
+    if (!g->object) {
+        for (size_t i = 0; i < ARES_ARRAY_LEN(&g->labels); i++) {
+            LabelData *c = ARES_ARRAY_GET(&g->labels, i);
+            if (str_eq_2(c->txt, c->len, target, target_len)) {
+                *out_addr = c->addr;
+                return NULL;
+            }
+        }
+    } else if (g->in_fixup) {
+        u32 a;
+        if (sym_is_local(g, g->section, target, target_len,
+                         reloc_is_pcrel(reloc), &a)) {
+            *out_addr = a;
             return NULL;
         }
     }
@@ -883,7 +919,7 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
             skip_trailing(p);
             if (sym_len == 0) return "No label";
             if (!consume_if(p, ')')) return "Expected )";
-            pcrel_hi_site(g, sym, sym_len, 0);
+            PcrelHiReloc *site = pcrel_hi_site(g, sym, sym_len, 0);
             if (!g->in_fixup) {
                 defer_insn(g, &orig, cb, opcode, opcode_len);
                 *simm = 0;
@@ -891,13 +927,9 @@ const char *parse_modifier_hi(AresState *g, Parser *p, Parser orig,
             }
             // when reaching this, all symbols are resolved
             // (it's second pass)
+            i32 hi = 0, lo = 0;
             u32 target_addr;
-            Section *section;
-            bool found =
-                resolve_symbol(g, sym, sym_len, false, &target_addr, &section);
-            // if it's section-local no need to generate a reloc
-            if (found && (section == g->section || !g->object)) {
-                i32 hi = 0, lo = 0;
+            if (site_is_local(g, site, &target_addr)) {
                 pcrel_split(target_addr,
                             g->section->base + g->section->emit_idx, &hi, &lo);
                 *simm = hi;
@@ -987,31 +1019,13 @@ const char *parse_modifier_lo(AresState *g, Parser *p, Parser orig, bool is_i,
             bool hi_found =
                 resolve_symbol(g, sym, sym_len, false, &hi_addr, &hi_section);
             if (!hi_found) return "Corresponding hi label is not in this file";
-            // FIX: enforce in both modes, so flat and object builds agree
             if (hi_section != g->section)
                 return "%pcrel_lo label must be in the same section";
-            // FIX: look up in the label's own section (equal to g->section
-            // here)
             PcrelHiReloc *rel = pcrel_hi_find(g, hi_section, hi_addr);
             if (!rel) return "Label does not point at a %pcrel_hi";
-
-            bool without_reloc = false;
-            u32 final_addr = 0;
-            if (rel->sym) {
-                Section *low_section;
-                bool low_found =
-                    resolve_symbol(g, rel->sym, rel->sym_len, false,
-                                   &final_addr, &low_section);
-                without_reloc =
-                    low_found && (low_section == g->section || !g->object);
-            } else {
-                final_addr = rel->value;
-                // if object, always generate a reloc for abs
-                // since we do not know where the code will end up
-                without_reloc = !g->object;
-            }
-            if (without_reloc) {
-                i32 hi = 0, lo = 0;
+            i32 hi = 0, lo = 0;
+            u32 final_addr;
+            if (site_is_local(g, rel, &final_addr)) {
                 pcrel_split(final_addr, hi_addr, &hi, &lo);
                 *simm = lo;
                 return NULL;
