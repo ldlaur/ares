@@ -106,7 +106,7 @@ typedef struct {
     u32 offset;
     const char *sym;
     size_t sym_len;
-    size_t local_label_ldx;
+    size_t local_label_idx;
     i32 addend;
     u32 type;
 } Relocation;

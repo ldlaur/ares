@@ -819,7 +819,7 @@ void test_hi_lo_label(void) {
 
 void test_hi_lo_label_spaces(void) {
     assemble_line(
-        "lui a0, %hi  (  label  ) \naddi a0, a0, %lo ( label ) \nlabel:");
+        "lui a0, %    hi  (  label  ) \naddi a0, a0, % lo ( label ) \nlabel:");
     TEST_ASSERT_NULL(g->error);
 }
 

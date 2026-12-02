@@ -697,7 +697,7 @@ Relocation *reloc_push(AresState *g, RelocationKind kind, int type, u32 offset,
     r->sym = sym;
     r->sym_len = sym_len;
     r->addend = addend;
-    r->local_label_ldx = local_label_idx;
+    r->local_label_idx = local_label_idx;
     return r;
 }
 
@@ -1150,6 +1150,7 @@ const char *handle_alu_imm(AresState *g, Parser *p, const char *opcode,
 
     skip_trailing(p);
     if (consume_if(p, '%')) {
+        skip_trailing(p);  // there can be a space after % (like "% pcrel_lo")
         const char *err = parse_modifier_lo(g, p, orig, true, handle_alu_imm,
                                             opcode, opcode_len, &simm);
         if (err) return err;
@@ -1194,6 +1195,7 @@ const char *handle_ldst(AresState *g, Parser *p, const char *opcode,
     skip_trailing(p);
 
     if (consume_if(p, '%')) {
+        skip_trailing(p);  // there can be a space after % (like "% pcrel_lo")
         const char *err = parse_modifier_lo(g, p, orig, !store, handle_ldst,
                                             opcode, opcode_len, &simm);
         if (err) return err;
@@ -1446,6 +1448,7 @@ const char *handle_jump_reg(AresState *g, Parser *p, const char *opcode,
             skip_trailing(p);
             if (!consume_if(p, ')')) return "Expected )";
         } else if (consume_if(p, '%')) {  // %pcrel_lo(rs)
+            skip_trailing(p);             // there can be a space after %
             const char *err = parse_modifier_lo(
                 g, p, orig, true, handle_jump_reg, opcode, opcode_len, &simm);
             if (err) return err;
@@ -1466,6 +1469,7 @@ const char *handle_jump_reg(AresState *g, Parser *p, const char *opcode,
             if (consume_if(p, ',')) {  // rd, rs, simm
                 skip_trailing(p);
                 if (consume_if(p, '%')) {
+                    skip_trailing(p);  // there can be a space after %
                     const char *err =
                         parse_modifier_lo(g, p, orig, true, handle_jump_reg,
                                           opcode, opcode_len, &simm);
@@ -1506,6 +1510,7 @@ const char *handle_upper(AresState *g, Parser *p, const char *opcode,
     if (!consume_if(p, ',')) return "Expected ,";
     skip_trailing(p);
     if (consume_if(p, '%')) {
+        skip_trailing(p);  // there can be a space after % (like "% pcrel_lo")
         const char *err = parse_modifier_hi(g, p, orig, handle_upper, opcode,
                                             opcode_len, &simm);
         if (err) return err;
@@ -2355,7 +2360,7 @@ const char *parse_word(AresState *g, Parser *p, const char *opcode,
             const char *err = label(g, p, &orig, parse_word, opcode, opcode_len,
                                     &addr, &later, reloc_abs32);
             if (err) return "Invalid word";
-            asm_emit(g, (i32)addr, p->startline);
+            asm_emit(g, addr, p->startline);
         }
     }
     return NULL;
