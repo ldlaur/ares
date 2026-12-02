@@ -164,12 +164,10 @@ void do_syscall(AresState *g) {
             putchar("0123456789abcdef"[(param >> i) & 15]);
     } else if (g->regs[17] == 35) {
         // print int binary
-        putchar('0');
-        putchar('b');
         for (int i = 31; i >= 0; i--) {
             putchar(((param >> i) & 1) ? '1' : '0');
         }
-    } else if (g->regs[17] == 93 || g->regs[17] == 7 || g->regs[17] == 10) {
+    } else if (g->regs[17] == 93 || g->regs[17] == 10) {
         emulator_exit(g, syscall == 93 ? (i32)param : 0);
     } else {
         g->runtime_error_params[0] = g->regs[17];
