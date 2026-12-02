@@ -29,6 +29,15 @@ const char *const CSR_NAMES[] = {
     [0x340] = "mscratch", [0x341] = "mepc",    [0x342] = "mcause",
     [0x344] = "mip"};
 
+// annoyingly enough, c23 defined signed->unsigned as must-wrap
+// but not the converse, so have a wrapper that does it without triggering
+// implementation-defined behavior
+static inline i32 u32toi32(u32 x) {
+    i32 result;
+    memcpy(&result, &x, sizeof(result));
+    return result;
+}
+
 // clang-format off
 u32 DS1S2(u32 d, u32 s1, u32 s2) { return (d << 7) | (s1 << 15) | (s2 << 20); }
 #define InstA(Name, op2, op12, one, mul) u32 Name(u32 d, u32 s1, u32 s2)  { return 0b11 | (op2 << 2) | (op12 << 12) | DS1S2(d, s1, s2) | ((one*0b01000) << 27) | (mul << 25); }
@@ -460,11 +469,7 @@ bool parse_numeric(Parser *p, i32 *out) {
         *p = start;
         return false;
     }
-    // need signed magic to make it standards-compliant
-    // C23 only defined signed->unsigned casts as wrapping
-    // but not unsigned->signed
-    u32 bits = (u32)value;
-    memcpy(out, &bits, sizeof(bits));
+    *out = u32toi32(value);
     return true;
 }
 
@@ -1271,7 +1276,8 @@ const char *handle_branch(AresState *g, Parser *p, const char *opcode,
         pc_relative_target(g, p, &orig, handle_branch, opcode, opcode_len,
                            &addr, &later, reloc_branch);
     if (err) return err;
-    i32 simm = later ? 0 : (addr - (g->section->emit_idx + g->section->base));
+    i32 simm =
+        later ? 0 : u32toi32(addr - (g->section->emit_idx + g->section->base));
     if (simm >= (1 << 12) || simm < -(1 << 12))
         return "Branch immediate too large";
     if (simm & 1) return "Branch target must be even";
@@ -1308,7 +1314,8 @@ const char *handle_branch_zero(AresState *g, Parser *p, const char *opcode,
         pc_relative_target(g, p, &orig, handle_branch_zero, opcode, opcode_len,
                            &addr, &later, reloc_branch);
     if (err) return err;
-    i32 simm = later ? 0 : (addr - (g->section->emit_idx + g->section->base));
+    i32 simm =
+        later ? 0 : u32toi32(addr - (g->section->emit_idx + g->section->base));
     if (simm >= (1 << 12) || simm < -(1 << 12))
         return "Branch immediate too large";
     if (simm & 1) return "Branch target must be even";
@@ -1370,7 +1377,8 @@ const char *handle_jump(AresState *g, Parser *p, const char *opcode,
     err = pc_relative_target(g, p, &orig, handle_jump, opcode, opcode_len,
                              &addr, &later, reloc_jal);
     if (err) return err;
-    i32 simm = later ? 0 : (addr - (g->section->emit_idx + g->section->base));
+    i32 simm =
+        later ? 0 : u32toi32(addr - (g->section->emit_idx + g->section->base));
     if (simm >= (1 << 20) || simm < -(1 << 20))
         return "Jump immediate too large";
     if (simm & 1) return "Jump target must be even";
@@ -1412,8 +1420,8 @@ const char *handle_call_tail(AresState *g, Parser *p, const char *opcode,
 
     if (err) return err;
 
-    i32 pc = (i32)(g->section->emit_idx + g->section->base);
-    i32 simm = later ? 0 : (i32)((u32)addr - (u32)pc);
+    i32 simm =
+        later ? 0 : u32toi32(addr - (g->section->emit_idx + g->section->base));
 
     i32 lo = sign_extend_12((u32)simm);
     u32 hi = ((u32)simm - (u32)lo) >> 12;
@@ -1805,7 +1813,8 @@ const char *handle_c_jump(AresState *g, Parser *p, const char *opcode,
                                          opcode_len, &addr, &later, reloc_c_j);
     if (err) return err;
 
-    i32 simm = later ? 0 : (addr - (g->section->emit_idx + g->section->base));
+    i32 simm =
+        later ? 0 : u32toi32(addr - (g->section->emit_idx + g->section->base));
     if (simm >= (1 << 11) || simm < -(1 << 11))
         return "Jump immediate too large";
     if (simm & 1) return "Jump target must be even";
@@ -1858,7 +1867,8 @@ const char *handle_c_branch_zero(AresState *g, Parser *p, const char *opcode,
                            opcode_len, &addr, &later, reloc_c_branch);
     if (err) return err;
 
-    i32 simm = later ? 0 : (addr - (g->section->emit_idx + g->section->base));
+    i32 simm =
+        later ? 0 : u32toi32(addr - (g->section->emit_idx + g->section->base));
     if (simm >= 256 || simm < -256) return "Branch immediate too large";
     if (simm & 1) return "Branch target must be even";
 
@@ -2560,8 +2570,8 @@ export void assemble(AresState *g, const char *txt, size_t s, bool object) {
                             err = "Out of bounds half";
                             break;
                         }
-                        asm_emit_byte(g, value, p->startline);
-                        asm_emit_byte(g, value >> 8, p->startline);
+                        asm_emit_byte(g, ((u16)value), p->startline);
+                        asm_emit_byte(g, ((u16)value) >> 8, p->startline);
                     } else break;
                     first = false;
                 }
@@ -2836,6 +2846,7 @@ void prepare_runtime_sections(AresState *g) {
     *ARES_ARRAY_PUSH(&g->sections) = g->kernel_data;
 }
 
+// NOTE: ARES_ARRAY_FREE nulls the pointers too, so it's idempotent
 void free_runtime(AresState *g) {
     for (size_t i = 0; i < ARES_ARRAY_LEN(&g->sections); i++) {
         Section *s = *ARES_ARRAY_GET(&g->sections, i);
